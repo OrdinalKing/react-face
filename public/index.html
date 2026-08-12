@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0d1117" />
+    <title>React Face Recognition</title>
+
+    <!--
+      Loaded as a plain (non-deferred) script so the `faceapi` global exists before
+      the webpack bundle at the end of <body> runs. It is intentionally NOT bundled
+      -- see the `externals` note in webpack.config.js.
+    -->
+    <script src="/vendor/face-api.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
