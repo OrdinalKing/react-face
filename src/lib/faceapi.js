@@ -16,7 +16,9 @@ export function loadModels() {
       .then(() =>
         Promise.all([
           faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL)
+          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+          // produces the 128-d descriptor that face IDs are derived from
+          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
         ])
       )
       .then(() => faceapi.tf.getBackend());
@@ -33,7 +35,11 @@ function initBackend() {
 
 /**
  * Runs one detection pass over the current video frame.
- * Returns an array of { detection, landmarks } (landmarks is null when disabled).
+ * Returns an array of { detection, landmarks, descriptor }, where landmarks and
+ * descriptor are null when the corresponding stage is switched off.
+ *
+ * Descriptors require landmarks: the recognition net needs the face aligned to
+ * its landmarks before it can produce a comparable embedding.
  */
 export function detectFaces(video, options) {
   const detectorOptions = new faceapi.TinyFaceDetectorOptions({
@@ -43,13 +49,23 @@ export function detectFaces(video, options) {
 
   const task = faceapi.detectAllFaces(video, detectorOptions);
 
-  if (!options.withLandmarks) {
+  if (!options.withLandmarks && !options.withDescriptors) {
     return task.then((detections) =>
-      detections.map((detection) => ({ detection, landmarks: null }))
+      detections.map((detection) => ({ detection, landmarks: null, descriptor: null }))
     );
   }
 
-  return task.withFaceLandmarks();
+  if (!options.withDescriptors) {
+    return task.withFaceLandmarks().then((results) =>
+      results.map((result) => ({
+        detection: result.detection,
+        landmarks: result.landmarks,
+        descriptor: null
+      }))
+    );
+  }
+
+  return task.withFaceLandmarks().withFaceDescriptors();
 }
 
 export { faceapi };

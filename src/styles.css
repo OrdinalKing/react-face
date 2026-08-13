@@ -83,13 +83,20 @@ body {
 
 .main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 280px;
+  grid-template-columns: minmax(0, 1fr) 300px;
   gap: 24px;
   margin-top: 24px;
   align-items: start;
 }
 
-@media (max-width: 820px) {
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+@media (max-width: 860px) {
   .main {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -236,6 +243,205 @@ body {
   cursor: pointer;
 }
 
+/* ---------- face panel ---------- */
+
+.panel {
+  padding: 18px 20px 20px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+
+.panel__heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--muted);
+}
+
+.panel__heading--spaced {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
+.panel__count {
+  padding: 1px 7px;
+  background: #22272e;
+  border-radius: 20px;
+  font-size: 11px;
+  color: var(--text);
+}
+
+.panel__empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.live {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 12px;
+}
+
+.live__code {
+  font: 700 22px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.live--unknown .live__code {
+  color: #fbbf24;
+  font-size: 17px;
+}
+
+.live__code--button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  align-self: flex-start;
+  padding: 5px 10px;
+  background: rgba(74, 222, 128, 0.1);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.live__code--button:hover {
+  background: rgba(74, 222, 128, 0.18);
+}
+
+.live__copy {
+  font: 600 10px system-ui, sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.live__meta {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.registry {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.registry__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  background: #11151b;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.registry__row.is-inview {
+  border-color: rgba(74, 222, 128, 0.55);
+  background: rgba(74, 222, 128, 0.07);
+}
+
+.registry__main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.registry__id {
+  font: 600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.05em;
+  color: var(--text);
+}
+
+.registry__label {
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  outline: none;
+  width: 100%;
+}
+
+.registry__label:focus {
+  color: var(--text);
+}
+
+.registry__side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.registry__badge {
+  padding: 2px 7px;
+  background: rgba(74, 222, 128, 0.16);
+  border-radius: 20px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.registry__forget {
+  padding: 2px 6px;
+  font-size: 13px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.registry__forget:hover {
+  color: var(--danger);
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.button--enrol {
+  color: #0d1117;
+  background: #38bdf8;
+}
+
+.button--ghost {
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--border);
+  font-weight: 500;
+}
+
+.button--ghost:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: rgba(248, 113, 113, 0.5);
+  filter: none;
+}
+
+.rule {
+  height: 1px;
+  margin: 0;
+  background: var(--border);
+  border: 0;
+}
+
 /* ---------- misc ---------- */
 
 .banner {
@@ -249,6 +455,28 @@ body {
   color: #fecaca;
   background: rgba(248, 113, 113, 0.12);
   border: 1px solid rgba(248, 113, 113, 0.4);
+}
+
+.banner--success,
+.banner--info {
+  animation: fade-out 6s forwards;
+}
+
+.banner--success {
+  color: #bbf7d0;
+  background: rgba(74, 222, 128, 0.12);
+  border: 1px solid rgba(74, 222, 128, 0.4);
+}
+
+.banner--info {
+  color: #bae6fd;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+}
+
+@keyframes fade-out {
+  0%, 80% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 .banner code {

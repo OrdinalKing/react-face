@@ -3,24 +3,48 @@ import { useEffect, useRef } from 'react';
 import { useWebcam } from '../hooks/useWebcam';
 import { detectFaces } from '../lib/faceapi';
 import { drawResults } from '../lib/draw';
+import { matchFace, formatFaceId, averageDescriptors } from '../lib/faceRegistry';
 
 const FPS_SAMPLE_MS = 500;
 
-export default function WebcamDetector({ active, modelsReady, settings, onStats }) {
+/** Frames averaged together when enrolling a new face. */
+const ENROL_SAMPLES = 10;
+
+export default function WebcamDetector({
+  active,
+  modelsReady,
+  settings,
+  registry,
+  enrolSignal,
+  onStats,
+  onFaces,
+  onEnrolProgress,
+  onEnrolComplete
+}) {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
 
-  // Settings and the stats callback live in refs so that toggling a checkbox or
-  // dragging a slider updates the running loop instead of tearing it down and
-  // restarting the camera.
+  // Everything the loop reads lives in a ref, so changing a setting or adding a
+  // face updates the running loop instead of tearing down the camera.
   const settingsRef = useRef(settings);
+  const registryRef = useRef(registry);
   const onStatsRef = useRef(onStats);
+  const onFacesRef = useRef(onFaces);
+  const onEnrolProgressRef = useRef(onEnrolProgress);
+  const onEnrolCompleteRef = useRef(onEnrolComplete);
+  const pendingEnrolRef = useRef(null);
+
+  useEffect(() => { settingsRef.current = settings; }, [settings]);
+  useEffect(() => { registryRef.current = registry; }, [registry]);
+  useEffect(() => { onStatsRef.current = onStats; }, [onStats]);
+  useEffect(() => { onFacesRef.current = onFaces; }, [onFaces]);
+  useEffect(() => { onEnrolProgressRef.current = onEnrolProgress; }, [onEnrolProgress]);
+  useEffect(() => { onEnrolCompleteRef.current = onEnrolComplete; }, [onEnrolComplete]);
+
+  // An incrementing signal from App starts a capture; the loop does the work.
   useEffect(() => {
-    settingsRef.current = settings;
-  }, [settings]);
-  useEffect(() => {
-    onStatsRef.current = onStats;
-  }, [onStats]);
+    if (enrolSignal > 0) pendingEnrolRef.current = { samples: [] };
+  }, [enrolSignal]);
 
   const { status, error } = useWebcam(videoRef, active);
   const running = status === 'live' && modelsReady;
@@ -37,7 +61,7 @@ export default function WebcamDetector({ active, modelsReady, settings, onStats 
     let frames = 0;
     let sampleStart = performance.now();
     let fps = 0;
-    let lastFaceCount = -1;
+    let lastFaceSignature = null;
 
     const nextFrame = () =>
       new Promise((resolve) => {
@@ -55,13 +79,17 @@ export default function WebcamDetector({ active, modelsReady, settings, onStats 
           }
 
           const current = settingsRef.current;
+          const recognising = current.recognise;
           let results = [];
 
           try {
             results = await detectFaces(video, {
               inputSize: current.inputSize,
               scoreThreshold: current.scoreThreshold,
-              withLandmarks: current.showLandmarks
+              // landmarks are a prerequisite for descriptors, so compute them
+              // whenever we are recognising even if they are not being drawn
+              withLandmarks: current.showLandmarks || recognising,
+              withDescriptors: recognising
             });
           } catch (err) {
             if (!cancelled) console.error('[face-api] detection failed', err);
@@ -69,7 +97,32 @@ export default function WebcamDetector({ active, modelsReady, settings, onStats 
 
           if (cancelled) break;
 
-          drawResults(canvas, results, { mirrored: current.mirrored });
+          const annotated = recognising
+            ? results.map((result) => identify(result, registryRef.current, current.matchThreshold))
+            : results.map((result) => ({ ...result, faceId: null, label: null, distance: NaN }));
+
+          if (recognising) collectEnrolSample(pendingEnrolRef, annotated, onEnrolProgressRef, onEnrolCompleteRef);
+
+          drawResults(canvas, annotated, {
+            mirrored: current.mirrored,
+            showLandmarks: current.showLandmarks,
+            recognising
+          });
+
+          // Push the visible identities up only when they actually change,
+          // otherwise this would re-render React on every single frame.
+          const signature = annotated.map((r) => r.rawId || 'unknown').sort().join('|');
+          if (signature !== lastFaceSignature) {
+            lastFaceSignature = signature;
+            onFacesRef.current(
+              annotated.map((r) => ({
+                id: r.rawId,
+                display: r.faceId,
+                label: r.label,
+                distance: r.distance
+              }))
+            );
+          }
 
           frames += 1;
           const now = performance.now();
@@ -80,13 +133,7 @@ export default function WebcamDetector({ active, modelsReady, settings, onStats 
             sampleStart = now;
             resampled = true;
           }
-
-          // Repaint the readout on each fps sample, and immediately whenever a
-          // face enters or leaves the frame.
-          if (resampled || results.length !== lastFaceCount) {
-            lastFaceCount = results.length;
-            onStatsRef.current({ fps, faces: results.length });
-          }
+          if (resampled) onStatsRef.current({ fps, faces: annotated.length });
         }
 
         await nextFrame();
@@ -101,6 +148,7 @@ export default function WebcamDetector({ active, modelsReady, settings, onStats 
       const ctx = canvas.getContext('2d');
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       onStatsRef.current({ fps: 0, faces: 0 });
+      onFacesRef.current([]);
     };
   }, [running]);
 
@@ -125,6 +173,50 @@ export default function WebcamDetector({ active, modelsReady, settings, onStats 
       </div>
     </div>
   );
+}
+
+/** Attaches the matching enrolled identity (if any) to a detection result. */
+function identify(result, entries, threshold) {
+  if (!result.descriptor) {
+    return { ...result, rawId: null, faceId: null, label: null, distance: NaN };
+  }
+
+  const { entry, distance } = matchFace(entries, result.descriptor, threshold);
+
+  return {
+    ...result,
+    rawId: entry ? entry.id : null,
+    faceId: entry ? formatFaceId(entry.id) : null,
+    label: entry ? entry.label : null,
+    distance
+  };
+}
+
+/**
+ * Feeds the largest visible face into an in-progress enrolment. Using the
+ * largest face keeps enrolment on the person nearest the camera when several
+ * are in shot.
+ */
+function collectEnrolSample(pendingRef, results, onProgressRef, onCompleteRef) {
+  const pending = pendingRef.current;
+  if (!pending) return;
+
+  const usable = results.filter((r) => r.descriptor);
+  if (!usable.length) return;
+
+  const largest = usable.reduce((a, b) =>
+    a.detection.box.area > b.detection.box.area ? a : b
+  );
+
+  pending.samples.push(largest.descriptor);
+  onProgressRef.current({ collected: pending.samples.length, needed: ENROL_SAMPLES });
+
+  if (pending.samples.length >= ENROL_SAMPLES) {
+    const averaged = averageDescriptors(pending.samples);
+    pendingRef.current = null;
+    onProgressRef.current(null);
+    onCompleteRef.current(averaged);
+  }
 }
 
 function Overlay({ title, detail, tone }) {

@@ -1,8 +1,10 @@
 # React Face Recognition
 
-Live, in-browser face detection: webcam feed with bounding boxes and 68-point
-facial landmarks drawn on an overlay canvas in real time. No video ever leaves
-the machine — inference runs locally on WebGL via TensorFlow.js.
+Live, in-browser face recognition: the webcam feed is drawn with bounding boxes
+and 68-point landmarks, and every enrolled face is issued a **stable hex ID**
+(`A1B2-C3D4-E5F6`) that stays the same for that person across sessions. Intended
+as the identity step for a booking flow. No video ever leaves the machine —
+inference runs locally on WebGL via TensorFlow.js.
 
 - **React** 18.3.1 (`createRoot`, hooks, `StrictMode`)
 - **Node** 12.22.12 / npm 6.14.16
@@ -56,10 +58,12 @@ npm run serve   # static server on http://localhost:5000
 | Path | Role |
 | --- | --- |
 | [src/lib/faceapi.js](src/lib/faceapi.js) | Backend selection, model loading, one detection pass |
-| [src/lib/draw.js](src/lib/draw.js) | Canvas overlay — corner-bracket boxes, score chips, landmark dots |
+| [src/lib/faceRegistry.js](src/lib/faceRegistry.js) | Hex ID derivation, descriptor matching, localStorage |
+| [src/lib/draw.js](src/lib/draw.js) | Canvas overlay — boxes, hex ID chips, landmark dots |
 | [src/hooks/useWebcam.js](src/hooks/useWebcam.js) | `getUserMedia` lifecycle, guaranteed track teardown |
-| [src/components/WebcamDetector.jsx](src/components/WebcamDetector.jsx) | The detect → draw loop |
-| [src/components/Controls.jsx](src/components/Controls.jsx) | Threshold, input size, landmark and mirror toggles |
+| [src/components/WebcamDetector.jsx](src/components/WebcamDetector.jsx) | The detect → match → draw loop, and enrolment capture |
+| [src/components/FacePanel.jsx](src/components/FacePanel.jsx) | Live IDs in view, enrolled-face list, naming |
+| [src/components/Controls.jsx](src/components/Controls.jsx) | Camera, enrolment, thresholds, toggles |
 
 ### The detection loop
 
@@ -107,13 +111,17 @@ away — which it must, because webpack 4 cannot parse it.
 
 ### Models
 
-Four weight files in [public/models/](public/models/), ~550 KB total, fetched
-once at startup and cached by the browser:
+Six weight files in [public/models/](public/models/), ~7 MB total, fetched once
+at startup and cached by the browser:
 
 | Model | Purpose |
 | --- | --- |
 | `tiny_face_detector_model` | Bounding boxes (fast, ~190 KB) |
 | `face_landmark_68_model` | 68 facial landmarks (~350 KB) |
+| `face_recognition_model` | 128-d identity descriptor (~6.4 MB) |
+
+The recognition net dominates that download. It is only needed when the
+**Recognise faces** toggle is on; detection alone works without it.
 
 Both are served from `/models`, set by `MODEL_URL` in
 [src/lib/faceapi.js](src/lib/faceapi.js).
@@ -124,24 +132,91 @@ Both are served from `/models`, set by `MODEL_URL` in
 
 | Control | Effect |
 | --- | --- |
+| Enrol this face | Captures 10 frames of the largest face in view and issues its hex ID. |
+| Recognise faces | Turns identity matching on. Off = detection only, and the 6.4 MB net is unused. |
+| Match strictness | Max descriptor distance still counted as the same person. See the threshold notes above. |
 | Confidence threshold | Minimum detector score, 0.10–0.90. Lower finds more faces and more false positives. |
 | Detector input size | 160–512 px. Larger resolves small or distant faces better, at real cost to FPS. |
 | Show landmarks | Toggles the 68-point overlay. Turning it off skips the landmark net and is noticeably faster. |
 | Mirror preview | Flips the preview like a mirror. Cosmetic only — detection runs on the unflipped frame. |
 
-## Extending to face *recognition*
+## How the hex face ID works
 
-This build does detection only. Identity matching needs one more model and a
-descriptor comparison:
+**A face cannot be hashed into a stable code.** The recognition net turns a face
+into 128 floating-point numbers, and those numbers shift slightly on every
+frame with lighting, angle and expression. Hashing is exact — one changed bit
+gives a completely different digest — so hashing a live descriptor produces a
+new code every frame. That approach cannot work, and no amount of rounding
+fixes it reliably: any quantisation has boundaries, and a face sitting near one
+will flip between two codes.
 
-1. Add `face_recognition_model-weights_manifest.json` and
-   `face_recognition_model.bin` (~6.2 MB) to `public/models/`, from the
-   [face-api model directory](https://github.com/vladmandic/face-api/tree/master/model).
-2. Load `faceapi.nets.faceRecognitionNet` alongside the others in `loadModels()`.
-3. Chain `.withFaceDescriptors()` after `.withFaceLandmarks()` to get a 128-d
-   vector per face.
-4. Store labelled descriptors and match with `faceapi.FaceMatcher`, which picks
-   the nearest by euclidean distance (~0.6 is the usual threshold).
+What this app does instead is **enrol once, then match**:
+
+```
+enrol   descriptor ──average 10 frames──> SHA-256 ──first 12 hex──> A1B2-C3D4-E5F6
+                                                                          │
+                                                              stored with descriptor
+                                                                          │
+live    descriptor ──euclidean distance──> nearest stored entry ──────> same ID
+                                            (if distance <= 0.5)
+```
+
+The hex is still *derived from the face* — it is a digest of the enrolment
+descriptor, in [`deriveFaceId`](src/lib/faceRegistry.js). But stability comes
+from the matching step, not the hash: everyone within 0.5 of that stored
+descriptor is served the same stored code.
+
+Two details that matter:
+
+- **Enrolment averages 10 frames.** A single frame carries its own jitter;
+  averaging lands nearer the centre of that person's cluster and measurably
+  improves matching.
+- **Re-enrolling a known face returns the existing code** rather than minting a
+  second one, so one person cannot end up with two IDs.
+
+### Choosing the threshold
+
+Measured across five different people (all 10 pairs), the distance between
+*different* faces ranged **0.512 – 0.719**. The closest pair sat only 0.012
+above the 0.5 default, so:
+
+- **0.5 is a sensible default** and is what ships.
+- **Do not raise it above ~0.55** — you start merging distinct people, which in
+  a booking system means one person opening another's booking.
+- Lowering it makes the system stricter: more "UNKNOWN", fewer false matches.
+  For booking, failing closed is the safer direction.
+
+## Using this for booking
+
+The registry lives in `localStorage`, which is per-browser and per-device. That
+is fine for a kiosk on one machine, but for a real booking system you will want
+the descriptor stored server-side. The shape to send is just:
+
+```json
+{ "id": "0787c8e6a396", "descriptor": [0.031, -0.117, ...] }   // 128 floats
+```
+
+Matching is a plain euclidean distance, so it ports to any backend
+(`sqrt(sum((a[i]-b[i])^2))`) — no ML runtime needed on the server, only at
+enrolment/capture time in the browser.
+
+### Limitations you should know before shipping
+
+- **No liveness detection.** A photo of a face on a phone screen will pass. If
+  the booking has any value attached, this must not be the only factor —
+  pair it with a PIN, a booking reference, or a real liveness check.
+- **Not tested against real-world variation here.** The automated tests in this
+  repo drive Chrome's fake camera with a *static image*, so descriptors are
+  bit-identical frame to frame and match at distance 0. That verifies the
+  enrol → persist → match plumbing, but says nothing about tolerance to
+  lighting, angle or glasses. Test that with real people before relying on it.
+- **Biometric data is regulated.** Face descriptors are personal data under
+  GDPR (and special-category data under Art. 9). Collect consent, tell people
+  what you store, and give them a way to be deleted — the **✕** on each
+  enrolled face is the local equivalent.
+- **Descriptors are not reversible into a photo**, which helps, but they are
+  still uniquely identifying and should be treated like passwords, not like
+  usernames.
 
 ## Troubleshooting
 
