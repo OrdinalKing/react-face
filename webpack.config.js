@@ -59,7 +59,14 @@ module.exports = (env, argv) => {
       host: 'localhost',
       port: 3000,
       hot: true,
-      stats: 'minimal'
+      stats: 'minimal',
+      // forward API calls to the Express server so the browser sees one origin
+      proxy: {
+        '/api': {
+          target: 'http://localhost:4000',
+          changeOrigin: true
+        }
+      }
     },
 
     devtool: isProd ? 'source-map' : 'eval-cheap-module-source-map',

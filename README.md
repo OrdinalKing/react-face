@@ -186,19 +186,110 @@ above the 0.5 default, so:
 - Lowering it makes the system stricter: more "UNKNOWN", fewer false matches.
   For booking, failing closed is the safer direction.
 
-## Using this for booking
+## Authentication system
 
-The registry lives in `localStorage`, which is per-browser and per-device. That
-is fine for a kiosk on one machine, but for a real booking system you will want
-the descriptor stored server-side. The shape to send is just:
+The **Authentication** tab is a full face-login system backed by MySQL. It uses
+**1:1 verification**: you state who you are, and your face is checked against
+*your own* stored template only.
 
-```json
-{ "id": "0787c8e6a396", "descriptor": [0.031, -0.117, ...] }   // 128 floats
+That distinction is the whole design. Searching a face against every user (1:N)
+collapses quickly — the nearest stranger among 1,000,000 enrolled sits around
+distance 0.32, closer than a genuine user on a bad day. Comparing against one
+template keeps accuracy and cost **independent of how many users exist**, so a
+million accounts behave exactly like five.
+
+```
+register   browser: camera -> 5 descriptors -> average -> POST /api/auth/register
+                                                             |
+                                                    MySQL face_templates
+                                                             |
+login      browser: POST /api/auth/challenge  -> single-use nonce
+           browser: camera -> 3 descriptors -> average
+                    POST /api/auth/login {username, challengeId, descriptor}
+                                                             |
+                              server: euclidean distance vs THIS user's template
+                                      distance <= 0.45 ?  -> JWT
 ```
 
-Matching is a plain euclidean distance, so it ports to any backend
-(`sqrt(sum((a[i]-b[i])^2))`) — no ML runtime needed on the server, only at
-enrolment/capture time in the browser.
+The **distance comparison happens on the server**, never in the browser. The
+client sends a descriptor; it does not get a vote on whether it matched.
+
+### Setup
+
+```bash
+cd server
+cp .env.example .env          # then set DB_PASSWORD
+npm install
+npm run migrate               # creates the face_auth database and tables
+npm start                     # API on :4000
+```
+
+In a second terminal, with Node 12 active:
+
+```bash
+npm start                     # frontend on :3000, proxies /api -> :4000
+```
+
+`npm run secret` prints a fresh `JWT_SECRET` if you need one.
+
+### API
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/auth/register` | `{username, displayName, descriptors[]}` → creates user + template |
+| `POST` | `/api/auth/challenge` | `{username}` → single-use nonce, 2 min TTL |
+| `POST` | `/api/auth/login` | `{username, challengeId, descriptor}` → JWT |
+| `GET` | `/api/auth/me` | Bearer token → profile |
+| `GET` | `/api/auth/events` | Bearer token → recent auth events |
+| `GET` | `/api/health` | DB connectivity probe |
+
+### Schema
+
+| Table | Holds |
+| --- | --- |
+| `users` | username (unique), display name, status |
+| `face_templates` | `VARBINARY(512)` — 128 float32, several rows per user allowed |
+| `login_challenges` | single-use nonces with expiry |
+| `auth_events` | audit trail including the measured distance |
+
+Descriptors are stored packed rather than as JSON: 512 bytes instead of ~2.5 KB,
+fixed width, and no float-to-string rounding.
+
+Recording the distance on every attempt means threshold tuning is
+evidence-based — query `auth_events` to see where your real users actually land
+before changing `FACE_MATCH_THRESHOLD`.
+
+### What is and isn't protected
+
+Handled:
+
+- **Username enumeration** — `/challenge` answers identically for unknown users,
+  and failed logins return one generic message regardless of cause.
+- **Replay of a captured login request** — the challenge is claimed with a
+  conditional `UPDATE ... WHERE used = 0`, so a second use affects zero rows.
+- **Brute force** — 20 login attempts per IP per 5 minutes, 10 registrations
+  per hour.
+- **Malformed input** — descriptors are validated for length, type, finiteness
+  and range before they reach SQL. All queries are parameterised.
+- **Bad enrolments** — registration rejects samples that disagree with each
+  other, which catches a second person wandering into frame mid-capture.
+
+**Not** handled, and you should know it before deploying:
+
+- **No liveness detection.** A photo held to the camera will authenticate.
+  This is the single biggest gap.
+- **A stolen descriptor is a permanent skeleton key.** Extraction happens in the
+  browser, so anyone who obtains a user's descriptor can `POST /api/auth/login`
+  directly, skipping the camera. Closing this needs server-side extraction from
+  a signed image plus liveness — which Node 12 cannot run (`tfjs-node` needs 16+).
+- **A face cannot be revoked.** If the template table leaks, affected users can
+  never "reset" their face. Treat `face_templates` like a password table.
+- **Tokens live in `localStorage`**, so any XSS gets the session. `httpOnly`
+  cookies plus CSRF protection would be stronger.
+
+You chose face-only login, so this is built as specified. For anything with
+money or personal data attached, add a second factor — the descriptor should
+confirm identity, not be the sole proof of it.
 
 ### Limitations you should know before shipping
 
