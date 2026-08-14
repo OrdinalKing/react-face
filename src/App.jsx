@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import LoginView from './views/LoginView';
 import RegisterView from './views/RegisterView';
 import DashboardView from './views/DashboardView';
+import FacesView from './views/FacesView';
 import PlaygroundView from './views/PlaygroundView';
 import { api, getToken, setToken } from './auth/api';
 import { loadModels } from './lib/faceapi';
@@ -59,6 +60,8 @@ export default function App() {
     setView('login');
   }, []);
 
+  const showDashboard = useCallback(() => setView('dashboard'), []);
+
   return (
     <div className="app">
       <header className="header">
@@ -97,7 +100,15 @@ export default function App() {
       ) : restoring ? (
         <p className="card card--centered">Restoring your session…</p>
       ) : session ? (
-        <DashboardView session={session} onLogout={handleLogout} />
+        view === 'faces' ? (
+          <FacesView modelsReady={models.ready} onBack={showDashboard} />
+        ) : (
+          <DashboardView
+            session={session}
+            onLogout={handleLogout}
+            onManageFaces={() => setView('faces')}
+          />
+        )
       ) : view === 'register' ? (
         <RegisterView
           modelsReady={models.ready}

@@ -241,7 +241,27 @@ npm start                     # frontend on :3000, proxies /api -> :4000
 | `POST` | `/api/auth/login` | `{username, challengeId, descriptor}` → JWT |
 | `GET` | `/api/auth/me` | Bearer token → profile |
 | `GET` | `/api/auth/events` | Bearer token → recent auth events |
+| `GET` | `/api/auth/templates` | Bearer token → this user's face templates |
+| `POST` | `/api/auth/templates` | `{descriptors[]}` → enrols an **additional** face |
+| `DELETE` | `/api/auth/templates/:id` | Removes a template (never the last one) |
 | `GET` | `/api/health` | DB connectivity probe |
+
+### Managing faces
+
+Signed-in users get a **My faces** page ([FacesView.jsx](src/views/FacesView.jsx))
+to enrol additional templates and remove old ones. One template captured in
+office light will not reliably match the same person outdoors or in glasses —
+several templates per account is what makes recognition hold up in practice.
+Login compares against all of a user's templates and takes the closest.
+
+Two rules are enforced server-side:
+
+- **A new face must match one already on the account.** A valid session is
+  deliberately not sufficient. Otherwise anyone who stole a token could enrol
+  their own face and gain permanent, first-class access — a far worse outcome
+  than the stolen token itself, which at least expires.
+- **The last template cannot be deleted.** Removing it would leave nothing to
+  verify against and lock the account out for good.
 
 ### Schema
 

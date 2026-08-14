@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { api } from '../auth/api';
 
-export default function DashboardView({ session, onLogout }) {
+export default function DashboardView({ session, onLogout, onManageFaces }) {
   const [profile, setProfile] = useState(null);
   const [events, setEvents] = useState([]);
   const [error, setError] = useState(null);
@@ -57,6 +57,10 @@ export default function DashboardView({ session, onLogout }) {
             value={profile ? new Date(profile.createdAt).toLocaleString() : '—'}
           />
         </dl>
+
+        <button type="button" className="button button--enrol" onClick={onManageFaces}>
+          Manage my faces
+        </button>
 
         <button type="button" className="button button--stop" onClick={onLogout}>
           Sign out

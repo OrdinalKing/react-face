@@ -64,6 +64,18 @@ function validUsername(value) {
   return typeof value === 'string' && USERNAME_PATTERN.test(value.trim());
 }
 
+/**
+ * How far the individual samples sit from their own average. A large spread
+ * means the capture did not hold one steady face -- someone walked through
+ * frame, or the subject moved out and back.
+ */
+function sampleSpread(samples, centre) {
+  return Math.max.apply(
+    null,
+    samples.map((sample) => face.euclideanDistance(sample, centre))
+  );
+}
+
 /* ------------------------------------------------------------------ register */
 
 router.post('/register', registerLimiter, async (req, res, next) => {
@@ -93,10 +105,7 @@ router.post('/register', registerLimiter, async (req, res, next) => {
     // Reject enrolments whose own samples disagree — that means the capture
     // caught more than one person, or the face moved out of frame mid-capture.
     const centre = face.averageDescriptors(samples);
-    const spread = Math.max.apply(
-      null,
-      samples.map((sample) => face.euclideanDistance(sample, centre))
-    );
+    const spread = sampleSpread(samples, centre);
     if (spread > config.face.matchThreshold) {
       return res.status(400).json({
         error:
@@ -268,6 +277,128 @@ router.get('/me', authenticate, async (req, res, next) => {
         templates: Number(row.templates)
       }
     });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/* ------------------------------------------------------ face template admin */
+
+router.get('/templates', authenticate, async (req, res, next) => {
+  try {
+    const rows = await query(
+      `SELECT id, sample_count, created_at FROM face_templates
+        WHERE user_id = ? ORDER BY created_at ASC`,
+      [req.user.id]
+    );
+    return res.json({ templates: rows });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * Enrols an ADDITIONAL face template for the signed-in user — useful for
+ * adding glasses, a beard, or a second lighting condition without discarding
+ * the original.
+ *
+ * The new face must itself match an existing template. A valid session alone
+ * is deliberately not enough: otherwise anyone who stole a token could enrol
+ * their own face and gain permanent, first-class access to the account.
+ */
+router.post('/templates', authenticate, async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const samples = face.parseDescriptorList(body.descriptors, 3, 20);
+    const centre = face.averageDescriptors(samples);
+
+    const spread = sampleSpread(samples, centre);
+    if (spread > config.face.matchThreshold) {
+      return res.status(400).json({
+        error:
+          'The captured samples do not look like the same person. Hold still, keep one face in frame, and try again.',
+        spread: Number(spread.toFixed(4))
+      });
+    }
+
+    const existing = await query(
+      'SELECT id, descriptor FROM face_templates WHERE user_id = ?',
+      [req.user.id]
+    );
+
+    let distance = null;
+    if (existing.length) {
+      const match = face.bestMatch(existing, centre);
+      distance = Number(match.distance.toFixed(4));
+
+      if (match.distance > config.face.matchThreshold) {
+        await recordEvent(req, 'template_rejected', {
+          userId: req.user.id,
+          username: req.user.username,
+          distance: match.distance,
+          reason: 'face_mismatch'
+        });
+        return res.status(403).json({
+          error:
+            'This face does not match the one already registered to this account, so it cannot be added.',
+          distance
+        });
+      }
+    }
+
+    const insert = await query(
+      'INSERT INTO face_templates (user_id, descriptor, sample_count) VALUES (?, ?, ?)',
+      [req.user.id, face.descriptorToBuffer(centre), samples.length]
+    );
+
+    await recordEvent(req, 'template_added', {
+      userId: req.user.id,
+      username: req.user.username,
+      distance: distance === null ? undefined : distance
+    });
+
+    return res.status(201).json({
+      template: { id: insert.insertId, sampleCount: samples.length },
+      distance,
+      spread: Number(spread.toFixed(4)),
+      total: existing.length + 1
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.delete('/templates/:id', authenticate, async (req, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ error: 'Invalid template id.' });
+    }
+
+    const rows = await query('SELECT id FROM face_templates WHERE user_id = ?', [req.user.id]);
+
+    // Removing the last template would lock the account out permanently,
+    // since there would be nothing left to verify a login against.
+    if (rows.length <= 1) {
+      return res.status(409).json({
+        error: 'You must keep at least one face template, otherwise you could not sign in again.'
+      });
+    }
+
+    const removed = await query('DELETE FROM face_templates WHERE id = ? AND user_id = ?', [
+      id,
+      req.user.id
+    ]);
+    if (!removed.affectedRows) {
+      return res.status(404).json({ error: 'No such template on this account.' });
+    }
+
+    await recordEvent(req, 'template_removed', {
+      userId: req.user.id,
+      username: req.user.username
+    });
+
+    return res.json({ removed: id, remaining: rows.length - 1 });
   } catch (error) {
     return next(error);
   }

@@ -78,6 +78,18 @@ export const api = {
 
   events: () => request('/auth/events', { auth: true }),
 
+  templates: () => request('/auth/templates', { auth: true }),
+
+  addTemplate: (descriptors) =>
+    request('/auth/templates', {
+      method: 'POST',
+      auth: true,
+      body: { descriptors: descriptors.map(toPlainArray) }
+    }),
+
+  removeTemplate: (id) =>
+    request(`/auth/templates/${id}`, { method: 'DELETE', auth: true }),
+
   health: () => request('/health')
 };
 

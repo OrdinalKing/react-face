@@ -47,7 +47,8 @@ const SCHEMA = [
      id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
      user_id    BIGINT UNSIGNED NULL,
      username   VARCHAR(64) NOT NULL,
-     event      ENUM('register','login_success','login_failed') NOT NULL,
+     event      ENUM('register','login_success','login_failed',
+                     'template_added','template_removed','template_rejected') NOT NULL,
      distance   DECIMAL(6,4) NULL,
      reason     VARCHAR(64) NULL,
      ip         VARCHAR(45) NULL,
@@ -76,6 +77,15 @@ async function migrate() {
     const name = statement.match(/CREATE TABLE IF NOT EXISTS (\w+)/)[1];
     console.log(`  table ${name} ready`);
   }
+
+  // Widen the event enum on databases created before template management
+  // existed. Harmless to re-run on a fresh database.
+  await connection.query(
+    `ALTER TABLE auth_events MODIFY COLUMN event
+       ENUM('register','login_success','login_failed',
+            'template_added','template_removed','template_rejected') NOT NULL`
+  );
+  console.log('  auth_events.event enum up to date');
 
   const [tables] = await connection.query('SHOW TABLES');
   console.log(`\n${tables.length} tables in ${config.db.database}`);

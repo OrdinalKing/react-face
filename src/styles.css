@@ -668,9 +668,30 @@ body {
   background: rgba(248, 113, 113, 0.16);
 }
 
-.tag--register {
+.tag--register,
+.tag--template_added {
   color: #7dd3fc;
   background: rgba(56, 189, 248, 0.16);
+}
+
+.tag--template_removed {
+  color: var(--muted);
+  background: rgba(139, 148, 158, 0.16);
+}
+
+.tag--template_rejected {
+  color: #fcd34d;
+  background: rgba(251, 191, 36, 0.16);
+}
+
+.registry__forget:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.registry__forget:disabled:hover {
+  color: var(--muted);
+  background: none;
 }
 
 /* ---------- misc ---------- */
